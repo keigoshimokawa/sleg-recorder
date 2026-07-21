@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>架電録音</title>
+  <style>
+    :root{--card:#fff;--ink:#1e293b;--sub:#64748b;--accent:#2563eb;--rec:#dc2626;--ok:#16a34a;--line:#e2e8f0;}
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+    body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Kaku Gothic ProN",Meiryo,sans-serif;
+      background:linear-gradient(180deg,#1e293b,#0f172a);color:var(--ink);min-height:100vh;
+      display:flex;justify-content:center;align-items:flex-start;padding:20px;}
+    .card{width:100%;max-width:460px;background:var(--card);border-radius:18px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.35);}
+    .target{border:2px solid var(--accent);border-radius:12px;padding:14px 16px;margin-bottom:18px;background:#eff6ff;}
+    .target .label{font-size:12px;color:var(--sub);letter-spacing:.04em;}
+    .target .name{font-size:22px;font-weight:700;margin-top:2px;}
+    .target .id{font-size:12px;color:var(--sub);margin-top:4px;}
+    .status{display:flex;align-items:center;gap:10px;justify-content:center;font-size:15px;font-weight:600;
+      padding:12px;border-radius:10px;background:#f1f5f9;color:var(--sub);margin-bottom:8px;}
+    .dot{width:12px;height:12px;border-radius:50%;background:var(--sub);}
+    .status.recording{background:#fef2f2;color:var(--rec);}
+    .status.recording .dot{background:var(--rec);animation:pulse 1s infinite;}
+    .status.working{background:#fffbeb;color:#b45309;}
+    .status.working .dot{background:#b45309;animation:pulse 1s infinite;}
+    .status.done{background:#f0fdf4;color:var(--ok);}
+    .status.done .dot{background:var(--ok);}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+    .timer{text-align:center;font-size:34px;font-weight:700;letter-spacing:.04em;margin:6px 0 16px;font-variant-numeric:tabular-nums;}
+    .btns{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+    button{border:none;border-radius:12px;padding:16px 10px;font-size:16px;font-weight:700;color:#fff;cursor:pointer;transition:transform .05s,opacity .2s;}
+    button:active{transform:scale(.98);}
+    button:disabled{opacity:.4;cursor:not-allowed;}
+    #startBtn{background:var(--accent);}
+    #stopBtn{background:var(--rec);}
+    .hint{font-size:12px;color:var(--sub);text-align:center;margin-top:14px;line-height:1.6;}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="target">
+      <div class="label">架電先</div>
+      <div class="name" id="custName">（不明）</div>
+      <div class="id">ID: <span id="recId"></span></div>
+    </div>
+    <div class="status" id="status"><span class="dot"></span><span id="statusText">待機中</span></div>
+    <div class="timer" id="timer">00:00</div>
+    <div class="btns">
+      <button id="startBtn">● 録音開始</button>
+      <button id="stopBtn" disabled>■ 停止して保存</button>
+    </div>
+    <div class="hint" id="hint">
+      通話をスピーカー等で拾える状態で録音してください。<br>
+      停止すると、音声と要約が「音声ログ」に自動で記録されます。
+    </div>
+  </div>
+
+  <script>
+    /* ===== GASバックエンドのURL（デプロイ済みの /exec）===== */
+    var GAS_URL = "https://script.google.com/macros/s/AKfycbyIf9PlIlGo0mtT5cqD6W3PZ8QD2pMGYPR5qxMd2D_anxhhYuJI1McHxppJJcdRMQ/exec";
+
+    /* URLパラメータから架電先情報を取得 */
+    var qp = new URLSearchParams(location.search);
+    var RECORD_ID = qp.get('id') || '';
+    var CUSTOMER_NAME = qp.get('name') || '';
+    var CHANNEL = qp.get('channel') || '';
+    var THREAD_TS = qp.get('thread_ts') || '';
+
+    document.getElementById('custName').textContent = CUSTOMER_NAME || '（不明）';
+    document.getElementById('recId').textContent = RECORD_ID || '(なし)';
+    if (CHANNEL) {
+      document.getElementById('hint').innerHTML =
+        '通話をスピーカー等で拾える状態で録音してください。<br>停止すると、<b>元のSlackスレッド</b>と「音声ログ」に自動で記録されます。';
+    }
+
+    var mediaRecorder=null, chunks=[], stream=null, timerId=null, seconds=0, mimeType='audio/webm';
+    var startBtn=document.getElementById('startBtn'), stopBtn=document.getElementById('stopBtn');
+    var statusEl=document.getElementById('status'), statusText=document.getElementById('statusText'), timerEl=document.getElementById('timer');
+
+    function setStatus(t,c){statusText.textContent=t;statusEl.className='status'+(c?' '+c:'');}
+    function fmt(s){var m=Math.floor(s/60),r=s%60;return (m<10?'0'+m:m)+':'+(r<10?'0'+r:r);}
+    function startTimer(){seconds=0;timerEl.textContent='00:00';timerId=setInterval(function(){seconds++;timerEl.textContent=fmt(seconds);},1000);}
+    function stopTimer(){if(timerId){clearInterval(timerId);timerId=null;}}
+
+    startBtn.addEventListener('click',function(){
+      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+        alert('このブラウザは録音に対応していません。Chrome など最新ブラウザをお使いください。');return;
+      }
+      navigator.mediaDevices.getUserMedia({audio:true}).then(function(s){
+        stream=s;chunks=[];
+        var opts={};
+        if(window.MediaRecorder&&MediaRecorder.isTypeSupported('audio/webm;codecs=opus')){opts={mimeType:'audio/webm;codecs=opus',audioBitsPerSecond:32000};mimeType='audio/webm';}
+        else if(window.MediaRecorder&&MediaRecorder.isTypeSupported('audio/webm')){opts={mimeType:'audio/webm',audioBitsPerSecond:32000};mimeType='audio/webm';}
+        mediaRecorder=new MediaRecorder(stream,opts);
+        mediaRecorder.ondataavailable=function(e){if(e.data&&e.data.size>0)chunks.push(e.data);};
+        mediaRecorder.onstop=handleStop;
+        mediaRecorder.start();
+        setStatus('録音中','recording');startTimer();
+        startBtn.disabled=true;stopBtn.disabled=false;
+      }).catch(function(err){
+        alert('マイクを利用できません: '+err+'\nブラウザのマイク許可を確認してください。');
+      });
+    });
+
+    stopBtn.addEventListener('click',function(){
+      if(mediaRecorder&&mediaRecorder.state!=='inactive')mediaRecorder.stop();
+      stopBtn.disabled=true;stopTimer();setStatus('保存の準備中…','working');
+    });
+
+    function handleStop(){
+      if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}
+      var blob=new Blob(chunks,{type:mimeType});
+      if(blob.size===0){setStatus('録音が空でした。もう一度お試しください','');startBtn.disabled=false;return;}
+      setStatus('送信中…（音声ログに反映されます）','working');
+      var reader=new FileReader();
+      reader.onloadend=function(){
+        var base64=String(reader.result).split(',')[1];
+        sendToBackend(base64);
+      };
+      reader.readAsDataURL(blob);
+    }
+
+    function sendToBackend(base64){
+      var payload={action:'record',base64:base64,mimeType:mimeType,recordId:RECORD_ID,customerName:CUSTOMER_NAME,channel:CHANNEL,threadTs:THREAD_TS,durationSec:seconds};
+      fetch(GAS_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)})
+        .then(function(){
+          setStatus('送信しました。音声ログに反映されます（数十秒）','done');
+          startBtn.disabled=false;
+        })
+        .catch(function(e){
+          setStatus('送信エラー: '+e,'');
+          startBtn.disabled=false;
+        });
+    }
+  </script>
+</body>
+</html>
