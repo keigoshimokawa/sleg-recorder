@@ -64,6 +64,7 @@
     var CUSTOMER_NAME = qp.get('name') || '';
     var CHANNEL = qp.get('channel') || '';
     var THREAD_TS = qp.get('thread_ts') || '';
+    var STAFF = qp.get('staff') || '';   // 対応者（AppSheet: ログイン者の氏名 / Slack: 起点の人）
 
     document.getElementById('custName').textContent = CUSTOMER_NAME || '（不明）';
     document.getElementById('recId').textContent = RECORD_ID || '(なし)';
@@ -120,7 +121,7 @@
     }
 
     function sendToBackend(base64){
-      var payload={action:'record',base64:base64,mimeType:mimeType,recordId:RECORD_ID,customerName:CUSTOMER_NAME,channel:CHANNEL,threadTs:THREAD_TS,durationSec:seconds};
+      var payload={action:'record',base64:base64,mimeType:mimeType,recordId:RECORD_ID,customerName:CUSTOMER_NAME,channel:CHANNEL,threadTs:THREAD_TS,durationSec:seconds,staff:STAFF};
       // no-cors では応答を読めない＝待つ意味がないので、送信を投げたら即完了表示にする。
       // 要約などの重い処理はサーバー（GAS）側で裏で続行され、「音声ログ」に反映される。
       try {
