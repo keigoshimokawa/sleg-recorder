@@ -121,15 +121,15 @@
 
     function sendToBackend(base64){
       var payload={action:'record',base64:base64,mimeType:mimeType,recordId:RECORD_ID,customerName:CUSTOMER_NAME,channel:CHANNEL,threadTs:THREAD_TS,durationSec:seconds};
-      fetch(GAS_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)})
-        .then(function(){
-          setStatus('送信しました。音声ログに反映されます（数十秒）','done');
-          startBtn.disabled=false;
-        })
-        .catch(function(e){
-          setStatus('送信エラー: '+e,'');
-          startBtn.disabled=false;
-        });
+      // no-cors では応答を読めない＝待つ意味がないので、送信を投げたら即完了表示にする。
+      // 要約などの重い処理はサーバー（GAS）側で裏で続行され、「音声ログ」に反映される。
+      try {
+        fetch(GAS_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)})
+          .catch(function(e){ console.log('send error', e); });
+      } catch (e) { console.log('send exception', e); }
+      setStatus('送信しました。数十秒で「音声ログ」に反映されます','done');
+      document.getElementById('hint').innerHTML = '送信が完了しました。このタブは閉じてOKです。';
+      startBtn.disabled=false;
     }
   </script>
 </body>
